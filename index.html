@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Mi día">
+<meta name="theme-color" content="#e4eee6">
+<title>Mi día</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#f7f8f4;color:#172e27;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{min-height:calc(64px + env(safe-area-inset-top));position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 20px;padding-top:calc(10px + env(safe-area-inset-top));background:#e4eee6}
+.brand{font-size:26px;font-weight:700}
+main{max-width:640px;margin:0 auto;padding:20px;padding-bottom:calc(40px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+h1{font-size:30px;font-weight:700;margin:0 0 8px}
+h2{font-size:23px;font-weight:600;margin:0}
+p,.t{font-size:21px;line-height:30px;margin:0}
+.s{font-size:17px;line-height:25px;color:#465d52;margin:0}
+.amount{font-size:34px;font-weight:700;margin:8px 0}
+.box{padding:18px;border-radius:18px;background:#e8eee7;display:flex;flex-direction:column;gap:10px;margin:6px 0}
+.b{display:block;width:100%;min-height:58px;padding:16px;border-radius:14px;border:1px solid #8b9f92;background:#fff;color:#172e27;font-family:inherit;font-size:21px;font-weight:600;line-height:1.25;text-align:left;margin:4px 0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.b:active,.b:disabled{opacity:.6}
+.b.p{background:#205941;border-color:#205941;color:#fff}
+.b.sel{background:#d4e9d8;border:2px solid #205941}
+.b.small{width:auto;min-height:44px;padding:8px 16px;margin:0;font-size:19px}
+.b.cal{background:#f3f8f3;border-color:#205941}
+label{display:block;font-size:21px;margin:12px 0 6px}
+input[type=text],input[type=time],input[type=datetime-local],textarea{width:100%;font-family:inherit;font-size:22px;min-height:58px;border:1px solid #8b9f92;border-radius:12px;background:#fff;padding:14px;color:#172e27;-webkit-appearance:none;appearance:none}
+textarea{min-height:110px;resize:vertical}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.sw{width:30px;height:30px;accent-color:#205941}
+.notice{font-size:19px;line-height:28px;color:#173d28;background:#dbeedc;padding:14px;border-radius:12px;margin:0}
+.alert{font-size:19px;line-height:28px;color:#6b1d12;background:#fbe3dc;border:1px solid #e2a597;padding:14px;border-radius:12px;margin:0}
+.rec{display:inline-block;width:14px;height:14px;border-radius:50%;background:#c0392b;margin-right:8px;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+hr{border:0;border-top:1px solid #c9d5cc;margin:18px 0}
+</style>
+</head>
+<body>
+<header><span class="brand">Mi día</span><button class="b small" id="homeBtn" data-a="go" data-v="home" hidden>Inicio</button></header>
+<main id="app" aria-live="polite"></main>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+<script>
+'use strict';
+/* ---------- Datos y cálculos (mismo formato que la app original: clave mi-dia-v1) ---------- */
+const KEY='mi-dia-v1';
+const LISTS=['accounts','movements','medications','intakes','readings','notes'];
+const initialData=()=>({version:1,accounts:[{id:'bancor',name:'Bancor',initial:0},{id:'supervielle',name:'Supervielle',initial:0},{id:'cash',name:'Efectivo',initial:0}],movements:[],medications:[],intakes:[],readings:[],notes:[]});
+const valid=p=>!!p&&p.version===1&&LISTS.every(k=>Array.isArray(p[k]));
+let loadError=false;
+let data=(()=>{try{const raw=localStorage.getItem(KEY);if(!raw)return initialData();const p=JSON.parse(raw);if(!valid(p))throw new Error('invalid');return p;}catch{loadError=true;return initialData();}})();
+function commit(next){try{localStorage.setItem(KEY,JSON.stringify(next));}catch{throw new Error('No hay espacio para guardar. Exportá una copia y borrá notas de voz viejas.');}data=next;}
+
+const uid=()=>`${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const pad=n=>String(n).padStart(2,'0');
+const dayKey=(d=new Date())=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const timeText=(h,m)=>`${pad(h)}:${pad(m)}`;
+const currency=c=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:2}).format(c/100);
+const dateText=d=>new Date(d).toLocaleString('es-AR',{dateStyle:'short',timeStyle:'short'});
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function balance(d,accountId){return (d.accounts.find(a=>a.id===accountId)?.initial??0)+d.movements.filter(m=>m.accountId===accountId).reduce((n,m)=>n+(m.kind==='expense'?-m.amount:m.amount),0);}
+function pesos(value){const clean=String(value).trim().replace(/\s/g,'');if(!/^\d+(?:,\d{1,2})?$/.test(clean))throw new Error('Escribí el importe sin puntos, por ejemplo 15000 o 15000,50.');const n=Number(clean.replace(',','.'));if(!Number.isSafeInteger(Math.round(n*100)))throw new Error('El importe es demasiado grande.');return Math.round(n*100);}
+function addMovement(d,m){if(!d.accounts.some(a=>a.id===m.accountId))throw new Error('Elegí una cuenta.');if(!Number.isSafeInteger(m.amount)||m.amount<=0||m.kind==='adjustment')throw new Error('Ingresá un importe mayor a cero.');if(!m.concept.trim())throw new Error('Escribí el concepto.');return {...d,movements:[m,...d.movements]};}
+function adjustBalance(d,accountId,target,id){if(!d.accounts.some(a=>a.id===accountId)||!Number.isSafeInteger(target)||target<0)throw new Error('Revisá la cuenta y el saldo.');const difference=target-balance(d,accountId);return {...d,movements:[{id,accountId,amount:difference,kind:'adjustment',concept:'Actualización de saldo',date:new Date().toISOString()},...d.movements]};}
+const toLocalInput=d=>`${dayKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const toTimeInput=d=>`${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function medDue(m,now=new Date()){const due=new Date(now);due.setHours(m.hour,m.minute,0,0);return due;}
+function overdueMeds(now=new Date()){const today=dayKey(now);return data.medications.filter(m=>now>=medDue(m,now)&&!data.intakes.some(i=>i.medicationId===m.id&&i.day===today));}
+function overdueNotes(now=new Date()){return data.notes.filter(n=>!n.done&&n.reminder&&new Date(n.reminder)<=now);}
+
+/* ---------- Audios en IndexedDB ---------- */
+const DB=new Promise((res,rej)=>{const r=indexedDB.open('mi-dia-audios',1);r.onupgradeneeded=()=>r.result.createObjectStore('audios');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
+async function idb(mode,fn){const db=await DB;return new Promise((res,rej)=>{const tx=db.transaction('audios',mode);const req=fn(tx.objectStore('audios'));tx.oncomplete=()=>res(req.result);tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error||new Error('No se pudo guardar el audio.'));});}
+async function audioPut(id,blob){const buf=await blob.arrayBuffer();return idb('readwrite',s=>s.put({type:blob.type,buf},id));}
+const audioGet=id=>idb('readonly',s=>s.get(id));
+const audioDel=id=>idb('readwrite',s=>s.delete(id));
+const urlCache=new Map();
+async function noteUrl(id){if(urlCache.has(id))return urlCache.get(id);const a=await audioGet(id);if(!a)return null;const url=URL.createObjectURL(new Blob([a.buf],{type:a.type}));urlCache.set(id,url);return url;}
+
+/* ---------- Estado de pantalla ---------- */
+const st={page:'home',rendered:null,msg:'',msgAction:null,alertMsg:'',kind:'expense',accountId:'bancor',alarm:false,busy:false,form:{},pending:null,rec:null,playing:null,snoozes:{}};
+const player=new Audio();
+player.onended=()=>{st.playing=null;render();};
+
+function capture(){document.querySelectorAll('#app [name]').forEach(el=>{st.form[el.name]=el.type==='checkbox'?el.checked:el.value;});}
+const val=(name,def='')=>esc(st.form[name]??def);
+const F=name=>String(st.form[name]??'').trim();
+const btn=(title,a,v='',cls='')=>`<button class="b ${cls}" data-a="${a}" data-v="${esc(v)}"${st.busy?' disabled':''}>${title}</button>`;
+const field=(label,name,{def='',numeric=false,multi=false,type='text'}={})=>`<label for="f-${name}">${label}</label>`+(multi?`<textarea id="f-${name}" name="${name}">${val(name,def)}</textarea>`:`<input id="f-${name}" name="${name}" type="${type}" value="${val(name,def)}"${numeric?' inputmode="decimal" autocomplete="off"':''}>`);
+
+function go(page,opts={}){
+ if(st.rec){alert('Grabación en curso. Tocá Terminar antes de salir.');return;}
+ if(st.pending){if(!confirm('Nota sin guardar. ¿Querés descartar esta grabación?'))return;discardPending();}
+ stopPlayback();
+ Object.assign(st,{page,msg:'',msgAction:null,form:{},alarm:false,rendered:null},opts);
+ render();window.scrollTo(0,0);
+}
+async function run(fn){if(st.busy)return;st.busy=true;try{await fn();}catch(e){alert('No se pudo completar\n\n'+(e instanceof Error?e.message:'Probá nuevamente.'));}finally{st.busy=false;render();}}
+
+/* ---------- Pantallas ---------- */
+function alertsHtml(){
+ const meds=overdueMeds(),notes=overdueNotes();let h='';
+ if(st.alertMsg)h+=`<p class="alert" role="alert">🔔 ${esc(st.alertMsg)}</p>`;
+ if(meds.length)h+=`<div class="alert"><strong>Medicación sin confirmar hoy:</strong><br>${meds.map(m=>`${timeText(m.hour,m.minute)} · ${esc(m.name)}`).join('<br>')}</div>`+(st.page!=='medications'?btn('Ver mi medicación','go','medications'):'');
+ if(notes.length&&st.page!=='notes')h+=`<div class="alert"><strong>Recordatorios vencidos:</strong><br>${notes.map(n=>esc(n.text||'Nota de voz')).join('<br>')}</div>`+btn('Ver mis notas','go','notes');
+ return h;
+}
+const P={};
+P.home=()=>{
+ const total=data.accounts.reduce((n,a)=>n+balance(data,a.id),0),today=dayKey(),now=new Date();
+ const later=data.notes.filter(n=>!n.done&&n.reminder&&dayKey(new Date(n.reminder))===today&&new Date(n.reminder)>now);
+ return `<h1>Tu día, más simple</h1><p class="s">${esc(new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'}))}</p>${alertsHtml()}
+ <div class="box"><p>Disponible según tus registros</p><div class="amount">${currency(total)}</div></div>
+ ${btn('Mi dinero','go','money','p')}${btn('Mi medicación','go','medications')}${btn('Mi presión','go','pressure')}${btn('Mis notas','go','notes')}
+ ${later.map(n=>`<div class="box"><p>Hoy: ${esc(n.text||'Nota de voz')}</p><p class="s">${dateText(n.reminder)}</p></div>`).join('')}
+ ${btn('Ayuda y copia de seguridad','go','help')}`;
+};
+P.money=()=>{
+ const total=data.accounts.reduce((n,a)=>n+balance(data,a.id),0);
+ return `<h1>Mi dinero</h1><div class="box"><p>Disponible total</p><div class="amount">${currency(total)}</div><p class="s">Según tus registros. Sin conexión al banco.</p></div>
+ ${btn('Anotar un gasto','movement','expense','p')}${btn('Agregar un ingreso','movement','income')}${btn('Ver mis cuentas','go','accounts')}
+ <h2>Últimos movimientos</h2>
+ ${data.movements.slice(0,20).map(m=>`<div class="box"><p>${esc(m.concept)}</p><p>${m.kind==='expense'?'−':m.amount<0?'':'+'}${currency(m.amount)}</p><p class="s">${esc(data.accounts.find(a=>a.id===m.accountId)?.name)} · ${dateText(m.date)}</p></div>`).join('')}
+ ${data.movements.length?'':'<p>Empezá cargando tu saldo en Mis cuentas.</p>'}`;
+};
+P.movement=()=>`<h1>${st.kind==='expense'?'Anotar un gasto':'Agregar un ingreso'}</h1>
+ ${field('Importe en pesos (sin puntos)','amount',{numeric:true})}
+ ${field(st.kind==='expense'?'¿En qué gastaste?':'¿Qué ingreso recibiste?','text')}
+ <label>Cuenta</label>${data.accounts.map(a=>`<button class="b ${st.accountId===a.id?'sel':''}" role="radio" aria-checked="${st.accountId===a.id}" data-a="pickAccount" data-v="${esc(a.id)}">${st.accountId===a.id?'● ':'○ '}${esc(a.name)}</button>`).join('')}
+ ${btn('Guardar','saveMovement','','p')}`;
+P.accounts=()=>`<h1>Mis cuentas</h1>
+ ${data.accounts.map(a=>`<div class="box"><h2>${esc(a.name)}</h2><p>${currency(balance(data,a.id))}</p>${btn('Actualizar saldo','editAccount',a.id)}</div>`).join('')}
+ ${btn('Agregar una cuenta','editAccount','new')}${btn('Volver a Mi dinero','go','money')}`;
+P.account=()=>`<h1>${st.accountId==='new'?'Nueva cuenta':'Actualizar saldo'}</h1>
+ ${st.accountId==='new'?field('Nombre de la cuenta','name'):`<h2>${esc(data.accounts.find(a=>a.id===st.accountId)?.name)}</h2>`}
+ ${field('Saldo disponible en pesos (sin puntos)','amount',{numeric:true})}
+ ${btn('Guardar saldo','saveAccount','','p')}<p class="s">La actualización ajusta el saldo; no agrega un sueldo nuevo.</p>`;
+P.medications=()=>{
+ const today=dayKey();
+ return `<h1>Mi medicación</h1>${alertsHtml()}${btn('Agregar medicamento','go','medication','p')}
+ ${data.medications.length?'':'<p>Cargá el nombre y el horario indicado por tu profesional.</p>'}
+ ${data.medications.map(m=>{const intake=data.intakes.find(i=>i.medicationId===m.id&&i.day===today);const sn=st.snoozes[m.id];
+  return `<div class="box"><h2>${timeText(m.hour,m.minute)} · ${esc(m.name)}</h2><p>${esc(m.instruction)}</p>
+  ${intake?`<p class="notice">Toma confirmada hoy · ${dateText(intake.date)}</p>${btn('Corregir confirmación','untake',intake.id)}`:btn('Ya la tomé','took',m.id,'p')}
+  ${intake?'':btn(sn?`Aviso a las ${new Date(sn.at).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})} · Cancelar`:'Recordarme en 10 minutos',sn?'unsnooze':'snooze',m.id)}
+  ${btn('📅 Agregar alarma diaria al calendario','calMed',m.id,'cal')}
+  ${btn('Eliminar medicamento','delMed',m.id)}</div>`;}).join('')}
+ <h2>Confirmaciones recientes</h2>
+ ${data.intakes.slice(0,10).map(i=>`<p class="s">${esc(data.medications.find(m=>m.id===i.medicationId)?.name||'Medicación eliminada')} · ${dateText(i.date)}</p>`).join('')}
+ ${data.medications.length?'<p class="s">“Recordarme en 10 minutos” suena solo con la app abierta. Para que el aviso llegue con la app cerrada, usá el botón del calendario.</p>':''}`;
+};
+P.medication=()=>`<h1>Agregar medicamento</h1>${field('Nombre del medicamento','name')}${field('Indicación que recibiste','instruction',{multi:true})}
+ ${field('Hora','time',{type:'time',def:toTimeInput(new Date(Date.now()+3600000))})}
+ <p class="s">Después de guardar, tocá “Agregar alarma diaria al calendario” para que el iPhone te avise todos los días a esta hora.</p>
+ ${btn('Guardar medicación','saveMed','','p')}`;
+P.pressure=()=>`<h1>Mi presión</h1>${btn('Anotar una medición','go','reading','p')}
+ ${data.readings.length?btn('Compartir registro','share'):'<p>Todavía no hay mediciones.</p>'}
+ ${data.readings.map(r=>`<div class="box"><p class="s">${dateText(r.date)}</p><h2>Máxima ${r.max} / Mínima ${r.min}</h2><p>mmHg${r.pulse?` · Pulso ${r.pulse} lpm`:''}</p>${r.comment?`<p>${esc(r.comment)}</p>`:''}${btn('Eliminar medición','delReading',r.id)}</div>`).join('')}`;
+P.reading=()=>`<h1>Anotar mi presión</h1>${field('Máxima (mmHg)','max',{numeric:true})}${field('Mínima (mmHg)','min',{numeric:true})}${field('Pulso (opcional, lpm)','pulse',{numeric:true})}
+ ${field('Fecha y hora','when',{type:'datetime-local',def:toLocalInput(new Date())})}${field('Comentario (opcional)','text')}
+ ${btn('Guardar medición','saveReading','','p')}<p class="s">La app registra los valores; no los interpreta ni indica tratamientos.</p>`;
+P.notes=()=>`<h1>Mis notas</h1>${alertsHtml()}${btn('Escribir una nota','go','note','p')}${btn('Grabar una nota de voz','go','voice')}${btn('Crear un recordatorio','newReminder')}
+ ${data.notes.length?'':'<p>Tus anotaciones aparecerán acá.</p>'}
+ ${data.notes.map(n=>{const late=!n.done&&n.reminder&&new Date(n.reminder)<=new Date();
+  return `<div class="box"><h2>${esc(n.text||'Nota de voz')}</h2><p class="s">${n.reminder?'Aviso: '+dateText(n.reminder):dateText(n.date)}</p>
+  ${late?'<p class="alert">Este recordatorio ya venció.</p>':''}
+  ${n.audioId?btn(st.playing===n.id?'⏹ Detener audio':'▶ Escuchar nota','play',n.id):''}
+  <p>${n.done?'✓ Hecho':'Pendiente'}</p>
+  ${!n.done&&n.reminder&&new Date(n.reminder)>new Date()?btn('📅 Agregar aviso al calendario','calNote',n.id,'cal'):''}
+  ${btn(n.done?'Volver a pendiente':'Marcar como hecho','toggleNote',n.id)}${btn('Eliminar nota','delNote',n.id)}</div>`;}).join('')}`;
+function noteForm(voice){
+ let rec='';
+ if(voice){
+  if(st.rec)rec=`<div class="box"><p><span class="rec"></span>Grabando · <span id="recSecs">${Math.floor((Date.now()-st.rec.start)/1000)}</span> segundos</p>${btn('Terminar','recStop','','p')}</div>`;
+  else rec=`<div class="box">${btn(st.pending?'Volver a grabar':'🎙 Grabar','recStart','','p')}${st.pending?btn(st.playing==='preview'?'⏹ Detener reproducción':'▶ Escuchar','prevPlay')+btn('Eliminar grabación','prevDel'):''}</div>`;
+ }
+ const def=toLocalInput(new Date(Date.now()+3600000));
+ return `<h1>${voice?'Nota de voz':'Escribir una nota'}</h1>${rec}
+ ${field(voice?'Título (opcional)':'¿Qué querés anotar?','text',{multi:!voice})}
+ <div class="box"><label class="row" style="margin:0"><span class="t">Agregar recordatorio</span><input class="sw" type="checkbox" name="alarm" ${st.alarm?'checked':''}></label>
+ ${st.alarm?field('Fecha y hora','when',{type:'datetime-local',def}):''}</div>
+ ${btn('Guardar nota','saveNote','','p')}`;
+}
+P.note=()=>noteForm(false);
+P.voice=()=>noteForm(true);
+P.help=()=>`<h1>Ayuda</h1>
+ <p>Mi dinero muestra el saldo según lo que anotás. Cargá tu saldo inicial y cada ingreso o gasto.</p>
+ <p>Mi medicación usa los horarios y las indicaciones que cargás. Una confirmación registra que tocaste “Ya la tomé”.</p>
+ <h2>Avisos</h2>
+ <p>Una página web no puede sonar con la app cerrada. Por eso cada medicamento y cada recordatorio tiene el botón <strong>📅 Agregar al calendario</strong>: abre el Calendario del iPhone con el evento y su alarma. Tocá “Agregar” y el aviso lo da el calendario.</p>
+ <p>Si cambiás la hora o borrás un medicamento, borrá también el evento en el Calendario.</p>
+ <p>Además, cuando abrís la app, te muestra en rojo lo que está atrasado.</p>
+ <h2>Usarla como app</h2>
+ <p>En Safari tocá Compartir → “Agregar a pantalla de inicio”. Así se abre como una app y el iPhone no borra tus datos.</p>
+ <hr>
+ <h2>Copia de seguridad</h2>
+ <p>Tus registros y audios quedan en este teléfono, dentro del navegador. Si borrás los datos de Safari, se pierden. Exportá una copia de vez en cuando y guardala en Archivos o mandátela por WhatsApp.</p>
+ ${btn('⬇ Exportar copia','export','','p')}${btn('⬆ Importar copia','import')}
+ <p class="s">Importar reemplaza todos los datos actuales por los de la copia.</p>
+ <p class="s">Versión web 0.2.0</p>`;
+
+function render(){
+ if(st.rendered===st.page)capture();
+ const app=document.getElementById('app');
+ document.getElementById('homeBtn').hidden=st.page==='home';
+ if(loadError){app.innerHTML=`<h1>No pudimos abrir tus datos</h1><p>Cerrá y volvé a abrir la app. Tus datos no se reemplazaron.</p>${btn('⬆ Importar copia','import')}`;st.rendered='error';return;}
+ const msg=st.msg?`<p class="notice" role="status">${esc(st.msg)}</p>${st.msgAction?btn(st.msgAction.label,st.msgAction.a,st.msgAction.v,'cal'):''}`:'';
+ app.innerHTML=msg+(P[st.page]||P.home)();
+ st.rendered=st.page;
+ if(st.page==='notes')data.notes.forEach(n=>{if(n.audioId)noteUrl(n.audioId).catch(()=>{});});
+}
+
+/* ---------- Calendario (.ics) ---------- */
+const icsText=s=>String(s).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n');
+const icsLocal=d=>`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+const icsUtc=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d+/,'');
+function ics({id,start,title,desc,daily}){
+ const end=new Date(start.getTime()+5*60000);
+ return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Mi dia//ES','CALSCALE:GREGORIAN','METHOD:PUBLISH','BEGIN:VEVENT',`UID:${id}@mi-dia`,`DTSTAMP:${icsUtc(new Date())}`,`DTSTART:${icsLocal(start)}`,`DTEND:${icsLocal(end)}`,...(daily?['RRULE:FREQ=DAILY']:[]),`SUMMARY:${icsText(title)}`,`DESCRIPTION:${icsText(desc)}`,'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${icsText(title)}`,'TRIGGER:PT0M','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');
+}
+const isIOS=()=>/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+function openIcs(name,text){
+ if(isIOS()){location.href='data:text/calendar;charset=utf-8,'+encodeURIComponent(text);return;}
+ const url=URL.createObjectURL(new Blob([text],{type:'text/calendar;charset=utf-8'}));
+ const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+
+/* ---------- Sonido para avisos con la app abierta ---------- */
+let actx=null;
+function unlockAudio(){try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();}catch{}}
+function beep(){try{unlockAudio();if(!actx)return;[0,0.35,0.7].forEach(t=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(0.0001,actx.currentTime+t);g.gain.exponentialRampToValueAtTime(0.4,actx.currentTime+t+0.02);g.gain.exponentialRampToValueAtTime(0.0001,actx.currentTime+t+0.25);o.start(actx.currentTime+t);o.stop(actx.currentTime+t+0.3);});if(navigator.vibrate)navigator.vibrate([200,100,200]);}catch{}}
+
+/* ---------- Grabación ---------- */
+function stopPlayback(){player.pause();st.playing=null;}
+function discardPending(){if(st.pending){URL.revokeObjectURL(st.pending.url);st.pending=null;}if(st.playing==='preview')stopPlayback();}
+let recTimer=null;
+async function recStart(){
+ if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw new Error('Este navegador no permite grabar audio. En iPhone usá Safari actualizado.');
+ let stream;
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}catch{throw new Error('No hay permiso para usar el micrófono. Habilitalo en Ajustes → Safari → Micrófono.');}
+ discardPending();
+ const type=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg'].find(t=>MediaRecorder.isTypeSupported?.(t));
+ const mr=new MediaRecorder(stream,type?{mimeType:type}:undefined);
+ const chunks=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};
+ mr.start(1000);
+ st.rec={mr,stream,chunks,type:mr.mimeType||type||'audio/mp4',start:Date.now()};
+ clearInterval(recTimer);recTimer=setInterval(()=>{const el=document.getElementById('recSecs');if(el&&st.rec)el.textContent=Math.floor((Date.now()-st.rec.start)/1000);},500);
+}
+function recStop(){
+ return new Promise((res,rej)=>{const r=st.rec;if(!r)return res();clearInterval(recTimer);
+  r.mr.onstop=()=>{r.stream.getTracks().forEach(t=>t.stop());st.rec=null;const blob=new Blob(r.chunks,{type:r.type});if(!blob.size){rej(new Error('No se pudo guardar el audio. Volvé a grabarlo.'));return;}st.pending={blob,url:URL.createObjectURL(blob)};res();};
+  try{r.mr.stop();}catch(e){st.rec=null;rej(e);}});
+}
+
+/* ---------- Copia de seguridad ---------- */
+function bufToB64(buf){const bytes=new Uint8Array(buf);let s='';for(let i=0;i<bytes.length;i+=0x8000)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));return btoa(s);}
+function b64ToBuf(b64){const s=atob(b64);const bytes=new Uint8Array(s.length);for(let i=0;i<s.length;i++)bytes[i]=s.charCodeAt(i);return bytes.buffer;}
+async function exportData(){
+ const audios={};
+ for(const n of data.notes)if(n.audioId){const a=await audioGet(n.audioId);if(a)audios[n.audioId]={type:a.type,b64:bufToB64(a.buf)};}
+ const name=`mi-dia-copia-${dayKey()}.json`;
+ const file=new File([JSON.stringify({app:'mi-dia',exported:new Date().toISOString(),data,audios})],name,{type:'application/json'});
+ if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Copia de Mi día'});st.msg='Copia lista.';return;}catch(e){if(e&&e.name==='AbortError')return;}}
+ const url=URL.createObjectURL(file);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+ st.msg='Copia descargada.';
+}
+document.getElementById('importFile').addEventListener('change',e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ run(async()=>{
+  let p;try{p=JSON.parse(await f.text());}catch{throw new Error('El archivo no es una copia de Mi día.');}
+  const next=p&&p.app==='mi-dia'?p.data:p;
+  if(!valid(next))throw new Error('El archivo no es una copia válida de Mi día.');
+  if(!confirm('Esto reemplaza todos los datos actuales por los de la copia. ¿Continuar?'))return;
+  for(const [id,a] of Object.entries(p.audios||{}))await idb('readwrite',s=>s.put({type:a.type,buf:b64ToBuf(a.b64)},id));
+  commit(next);loadError=false;urlCache.clear();
+  st.page='home';st.rendered=null;st.form={};st.msg='Copia importada.';
+ });
+});
+
+/* ---------- Acciones ---------- */
+const A={
+ go:v=>go(v),
+ movement:v=>go('movement',{kind:v}),
+ pickAccount:v=>{st.accountId=v;render();},
+ editAccount:v=>go('account',{accountId:v}),
+ newReminder:()=>go('note',{alarm:true}),
+ saveMovement:()=>run(async()=>{capture();const m={id:uid(),accountId:st.accountId,amount:pesos(F('amount')),kind:st.kind,concept:F('text'),date:new Date().toISOString()};commit(addMovement(data,m));go('money');st.msg='Movimiento guardado.';}),
+ saveAccount:()=>run(async()=>{capture();const value=pesos(F('amount'));if(st.accountId==='new'){if(!F('name'))throw new Error('Escribí el nombre de la cuenta.');commit({...data,accounts:[...data.accounts,{id:uid(),name:F('name'),initial:value}]});}else commit(adjustBalance(data,st.accountId,value,uid()));go('accounts');st.msg='Saldo guardado.';}),
+ saveMed:()=>run(async()=>{capture();if(!F('name')||!F('instruction'))throw new Error('Completá el nombre y la indicación recibida.');const t=/^(\d{1,2}):(\d{2})/.exec(F('time'));if(!t)throw new Error('Elegí la hora.');const id=uid();commit({...data,medications:[...data.medications,{id,name:F('name'),instruction:F('instruction'),hour:+t[1],minute:+t[2],notificationId:null}]});go('medications');st.msg='Medicación guardada. Para que el iPhone te avise todos los días, agregala al calendario.';st.msgAction={label:'📅 Agregar alarma diaria al calendario',a:'calMed',v:id};}),
+ took:v=>run(async()=>{const today=dayKey();if(data.intakes.some(i=>i.medicationId===v&&i.day===today))return;A.unsnooze(v,true);commit({...data,intakes:[{id:uid(),medicationId:v,day:today,date:new Date().toISOString()},...data.intakes]});st.alertMsg='';}),
+ untake:v=>run(async()=>{commit({...data,intakes:data.intakes.filter(i=>i.id!==v)});}),
+ snooze:v=>{unlockAudio();A.unsnooze(v,true);const at=Date.now()+600000;st.snoozes[v]={at,t:setTimeout(()=>fireSnooze(v),600000)};st.msg='Te aviso en 10 minutos. Dejá la app abierta.';render();},
+ unsnooze:(v,silent)=>{const s=st.snoozes[v];if(s){clearTimeout(s.t);delete st.snoozes[v];}if(silent!==true)render();},
+ calMed:v=>{const m=data.medications.find(x=>x.id===v);if(!m)return;const start=medDue(m);openIcs(`medicacion-${m.name}.ics`,ics({id:'med-'+m.id,start,daily:true,title:`Medicación: ${m.name}`,desc:`${m.instruction}\nAbrí Mi día y tocá “Ya la tomé”.`}));},
+ calNote:v=>{const n=data.notes.find(x=>x.id===v);if(!n||!n.reminder)return;openIcs('recordatorio.ics',ics({id:'note-'+n.id,start:new Date(n.reminder),daily:false,title:n.text||'Recordatorio de Mi día',desc:'Recordatorio creado en Mi día.'}));},
+ delMed:v=>{if(!confirm('¿Eliminar este medicamento?\n\nSi lo agregaste al Calendario, borrá también ese evento.'))return;run(async()=>{A.unsnooze(v,true);commit({...data,medications:data.medications.filter(x=>x.id!==v)});});},
+ saveReading:()=>run(async()=>{capture();const max=F('max'),min=F('min'),pulse=F('pulse');if(!/^\d+$/.test(max)||!/^\d+$/.test(min)||+max<=0||+min<=0||(pulse&&(!/^\d+$/.test(pulse)||+pulse<=0)))throw new Error('Completá máxima y mínima con números enteros mayores a cero.');const when=new Date(F('when'));if(isNaN(when))throw new Error('Elegí la fecha y hora.');if(when.getTime()>Date.now()+60000)throw new Error('La medición no puede tener una fecha futura.');commit({...data,readings:[{id:uid(),max:+max,min:+min,pulse:pulse?+pulse:undefined,date:when.toISOString(),comment:F('text')},...data.readings]});go('pressure');st.msg='Medición guardada.';}),
+ delReading:v=>{if(confirm('¿Querés borrar este registro?'))run(async()=>{commit({...data,readings:data.readings.filter(x=>x.id!==v)});});},
+ share:()=>run(async()=>{const text='Registro de presión — Mi día\n'+data.readings.map(r=>`${dateText(r.date)}: máxima ${r.max}, mínima ${r.min} mmHg${r.pulse?`, pulso ${r.pulse} lpm`:''}${r.comment?' · '+r.comment:''}`).join('\n');if(navigator.share){try{await navigator.share({text});}catch(e){if(e&&e.name!=='AbortError')throw e;}}else{await navigator.clipboard.writeText(text);st.msg='Registro copiado. Pegalo donde quieras.';}}),
+ saveNote:()=>run(async()=>{capture();if(st.rec)throw new Error('Terminá la grabación antes de guardar.');const text=F('text');if(!text&&!st.pending)throw new Error('Escribí una nota o grabá un audio.');let reminder;if(st.form.alarm){const when=new Date(F('when'));if(isNaN(when)||when.getTime()<=Date.now())throw new Error('Elegí una fecha y hora futuras.');reminder=when.toISOString();}const id=uid();let audioId;if(st.pending){audioId='audio-'+id;await audioPut(audioId,st.pending.blob);}try{commit({...data,notes:[{id,text,audioId,reminder,notificationId:null,done:false,date:new Date().toISOString()},...data.notes]});}catch(e){if(audioId)await audioDel(audioId).catch(()=>{});throw e;}discardPending();go('notes');if(reminder){st.msg='Nota guardada. Para que el iPhone te avise, agregala al calendario.';st.msgAction={label:'📅 Agregar aviso al calendario',a:'calNote',v:id};}else st.msg='Nota guardada.';}),
+ toggleNote:v=>run(async()=>{commit({...data,notes:data.notes.map(x=>x.id===v?{...x,done:!x.done}:x)});}),
+ delNote:v=>{if(!confirm('¿Eliminar esta nota?\n\nSi la agregaste al Calendario, borrá también ese evento.'))return;run(async()=>{const n=data.notes.find(x=>x.id===v);if(st.playing===v)stopPlayback();commit({...data,notes:data.notes.filter(x=>x.id!==v)});if(n&&n.audioId){await audioDel(n.audioId).catch(()=>{});const u=urlCache.get(n.audioId);if(u){URL.revokeObjectURL(u);urlCache.delete(n.audioId);}}});},
+ recStart:()=>run(recStart),
+ recStop:()=>run(recStop),
+ prevPlay:()=>{if(st.playing==='preview'){stopPlayback();}else if(st.pending){player.src=st.pending.url;player.currentTime=0;player.play().catch(()=>alert('No se pudo reproducir. Probá nuevamente.'));st.playing='preview';}render();},
+ prevDel:()=>{discardPending();render();},
+ play:v=>{if(st.playing===v){stopPlayback();render();return;}const n=data.notes.find(x=>x.id===v);if(!n||!n.audioId)return;
+  const start=url=>{if(!url){alert('No se encontró el audio de esta nota.');return;}player.src=url;player.currentTime=0;player.play().catch(()=>alert('No se pudo reproducir. Probá nuevamente.'));st.playing=v;render();};
+  const cached=urlCache.get(n.audioId);if(cached)start(cached);else noteUrl(n.audioId).then(start).catch(()=>alert('No se pudo abrir el audio.'));},
+ export:()=>run(exportData),
+ import:()=>document.getElementById('importFile').click(),
+};
+function fireSnooze(v){delete st.snoozes[v];const m=data.medications.find(x=>x.id===v);if(!m)return;if(data.intakes.some(i=>i.medicationId===v&&i.day===dayKey())){render();return;}beep();st.alertMsg=`Recordatorio: ${m.name} (${timeText(m.hour,m.minute)})`;render();}
+
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;unlockAudio();const f=A[b.dataset.a];if(f)f(b.dataset.v);});
+document.addEventListener('change',e=>{if(e.target.name==='alarm'){st.alarm=e.target.checked;render();}});
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&st.rec){recStop().then(()=>{st.msg='La grabación se interrumpió. Podés escuchar lo grabado antes de guardar.';render();}).catch(()=>{st.msg='La grabación se interrumpió. Volvé a grabarla.';render();});}
+ if(!document.hidden&&!st.rec)render();
+});
+setInterval(()=>{if(!st.rec&&!st.busy&&['home','medications','notes'].includes(st.page))render();},30000);
+window.addEventListener('beforeunload',e=>{if(st.rec||st.pending){e.preventDefault();e.returnValue='';}});
+
+/* Ícono para la pantalla de inicio */
+(()=>{try{const c=document.createElement('canvas');c.width=c.height=180;const x=c.getContext('2d');x.fillStyle='#205941';x.fillRect(0,0,180,180);x.fillStyle='#e4eee6';x.beginPath();x.arc(90,72,30,0,Math.PI*2);x.fill();x.strokeStyle='#e4eee6';x.lineWidth=8;x.lineCap='round';for(let i=0;i<8;i++){const a=i*Math.PI/4;x.beginPath();x.moveTo(90+Math.cos(a)*42,72+Math.sin(a)*42);x.lineTo(90+Math.cos(a)*54,72+Math.sin(a)*54);x.stroke();}x.font='bold 34px -apple-system,sans-serif';x.textAlign='center';x.fillText('Mi día',90,160);const l=document.createElement('link');l.rel='apple-touch-icon';l.href=c.toDataURL('image/png');document.head.appendChild(l);const l2=document.createElement('link');l2.rel='icon';l2.href=l.href;document.head.appendChild(l2);}catch{}})();
+
+render();
+</script>
+</body>
+</html>
